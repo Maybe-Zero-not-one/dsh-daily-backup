@@ -1157,6 +1157,321 @@ window.__ModuleLoader__.load({
       )
     }
 
+    // ---------------------------------------------------------------- 从网盘取回
+
+    /**
+     * 「从网盘取回」页签。解决的是「推上去了，但要用的时候拿不下来」。
+     *
+     * 三块：
+     *   ① 有哪些天 —— 列远端日期，选一天
+     *   ② 拉哪几层 —— 五层可勾选（只缺一个会话时不必下 292 MB）
+     *   ③ 进度 —— 跟推送一样走「开跑就返回 + 轮询」，别让浏览器干等
+     *
+     * ⚠ 落点是 `<目标目录>\拉取\<日期>\`，**不覆盖现有备份**。理由：现在的备份
+     *   可能是好的，拉回来盖掉反而制造麻烦；要用哪天的数据从这个目录里自己挑。
+     */
+    function 取回({ 配置 }) {
+      const [日期们, set日期们] = React.useState(null)
+      const [读取中, set读取中] = React.useState(true)
+      const [读错误, set读错误] = React.useState('')
+      const [选中, set选中] = React.useState('')
+      const [层们, set层们] = React.useState({ 索引: true, 会话: true, 应用状态: true, 人设: true, 记忆: true })
+      const [状态, set状态] = React.useState(null)
+      const [忙, set忙] = React.useState(false)
+      const [提示, set提示] = React.useState(null)
+      const [单文件, set单文件] = React.useState('')
+      const 计时 = React.useRef(null)
+
+      const 读状态 = async () => {
+        try {
+          const r = await fetch(API + '/pull-status', { cache: 'no-store', credentials: 'same-origin' })
+          const j = await r.json().catch(() => null)
+          if (r.ok && j && j.ok !== false) {
+            set状态(j)
+            return j
+          }
+        } catch {
+          // 拿不到就当没在跑
+        }
+        return null
+      }
+
+      const 读日期 = async () => {
+        set读取中(true)
+        set读错误('')
+        try {
+          const r = await fetch(API + '/pull-dates', { cache: 'no-store', credentials: 'same-origin' })
+          const j = await r.json().catch(() => null)
+          if (!r.ok || !j || j.ok === false) throw new Error((j && j.error) || 'HTTP ' + r.status)
+          set日期们(Array.isArray(j.日期们) ? j.日期们 : [])
+          if (!选中 && j.日期们 && j.日期们.length > 0) set选中(j.日期们[0])
+        } catch (失败) {
+          set读错误(String((失败 && 失败.message) || 失败))
+          set日期们([])
+        } finally {
+          set读取中(false)
+        }
+      }
+
+      // 进来就读一次日期 + 当前状态；在跑的话开始轮询
+      React.useEffect(() => {
+        void (async () => {
+          await 读日期()
+          const j = await 读状态()
+          if (j && j.运行中) 开始轮询()
+        })()
+        return () => {
+          if (计时.current) clearInterval(计时.current)
+        }
+      }, [])
+
+      const 开始轮询 = () => {
+        if (计时.current) clearInterval(计时.current)
+        计时.current = setInterval(async () => {
+          const j = await 读状态()
+          if (!j || !j.运行中) {
+            if (计时.current) clearInterval(计时.current)
+            计时.current = null
+            set忙(false)
+            if (j && j.结果) {
+              set提示({
+                kind: j.结果.成功 ? 'ok' : 'bad',
+                text: j.结果.话 + (j.结果.失败 && j.结果.失败.length > 0
+                  ? '\n失败文件（前 5 个）：\n' + j.结果.失败.slice(0, 5).map((x) => '· ' + x.文件 + '\n  ' + x.错误).join('\n')
+                  : ''),
+              })
+            }
+          }
+        }, 2000)
+      }
+
+      const 要拉 = Object.keys(层们).filter((k) => 层们[k])
+
+      const 开拉 = async () => {
+        if (选中 === '') {
+          set提示({ kind: 'warn', text: '先选一天' })
+          return
+        }
+        if (要拉.length === 0) {
+          set提示({ kind: 'warn', text: '至少勾一层' })
+          return
+        }
+        set忙(true)
+        set提示(null)
+        try {
+          const r = await fetch(API + '/pull', {
+            method: 'POST',
+            cache: 'no-store',
+            credentials: 'same-origin',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({ 日期: 选中, 层们: 要拉.length === 5 ? null : 要拉 }),
+          })
+          const j = await r.json().catch(() => null)
+          if (!r.ok || !j || j.ok === false) throw new Error((j && j.error) || 'HTTP ' + r.status)
+          set提示({ kind: 'ok', text: j.运行中 ? '已开始，正在拉…' : (j.话 || '已开始') })
+          await 读状态()
+          开始轮询()
+        } catch (失败) {
+          const 话 = String((失败 && 失败.message) || 失败)
+          set提示({ kind: 'bad', text: '拉取失败：' + 话 })
+          报告给宿主('从网盘取回失败：' + 话)
+          set忙(false)
+        }
+      }
+
+      const 拉一个 = async () => {
+        const 相对 = 单文件.trim()
+        if (相对 === '') return
+        set忙(true)
+        set提示(null)
+        try {
+          const r = await fetch(API + '/pull-one', {
+            method: 'POST',
+            cache: 'no-store',
+            credentials: 'same-origin',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({ 日期: 选中, 相对 }),
+          })
+          const j = await r.json().catch(() => null)
+          if (!r.ok || !j || j.ok === false) throw new Error((j && j.error) || 'HTTP ' + r.status)
+          set提示({ kind: 'ok', text: j.话 || '已取回' })
+        } catch (失败) {
+          const 话 = String((失败 && 失败.message) || 失败)
+          set提示({ kind: 'bad', text: '取回失败：' + 话 })
+        } finally {
+          set忙(false)
+        }
+      }
+
+      const 运行中 = 状态 && 状态.运行中
+      const 已跑 = 状态 && 状态.结果 && 状态.结果.进度 ? 状态.结果.进度 : null
+
+      return h(
+        'div',
+        null,
+        h(
+          'div',
+          { className: 'sb-form', style: { marginBottom: '14px' } },
+          h(
+            'div',
+            { className: 'sb-form-head' },
+            h('div', { className: 'sb-form-title' }, '从网盘取回'),
+            h(
+              'div',
+              { className: 'sb-form-sub' },
+              '本机没了、或者某个会话误删了，从这里把备份从网盘拿回来。**不会覆盖现有备份** —— 拉下来的东西放在单独的「拉取」目录里，你自己挑要用的。',
+            ),
+          ),
+          h(
+            'div',
+            { className: 'sb-form-body' },
+            读取中
+              ? h('div', { className: 'sb-form-hint' }, '正在问网盘有哪些天…')
+              : 读错误 !== ''
+                ? h(
+                    'div',
+                    { className: 'sb-callout', 'data-kind': 'bad' },
+                    h('b', null, '读不到远端列表'),
+                    h('div', { style: { marginTop: '4px' } }, 读错误),
+                    h(
+                      'div',
+                      { className: 'sb-form-hint', style: { marginTop: '6px' } },
+                      '检查「网盘推送」页签里的地址和令牌；推送开关关着也能拉，只要有地址和令牌。',
+                    ),
+                  )
+                : 日期们 && 日期们.length === 0
+                  ? h('div', { className: 'sb-form-hint' }, '网盘上还没有任何一天的备份。')
+                  : h(
+                      'div',
+                      { className: 'sb-row' },
+                      h('label', { className: 'sb-row-label' }, '取哪一天'),
+                      h(
+                        'div',
+                        { className: 'sb-row-ctl' },
+                        h(
+                          'select',
+                          {
+                            className: 'sb-select',
+                            value: 选中,
+                            disabled: 运行中,
+                            onChange: (e) => set选中(e.target.value),
+                          },
+                          (日期们 || []).map((d) => h('option', { key: d, value: d }, d)),
+                        ),
+                        h(
+                          'button',
+                          { type: 'button', className: 'sb-btn', disabled: 运行中, onClick: 读日期 },
+                          '重读',
+                        ),
+                      ),
+                    ),
+            ),
+            h(
+              'div',
+              { className: 'sb-row' },
+              h('label', { className: 'sb-row-label' }, '拉哪几层'),
+              h(
+                'div',
+                { className: 'sb-row-ctl', style: { flexWrap: 'wrap', gap: '10px' } },
+                Object.keys(层们).map((层) =>
+                  h(
+                    'label',
+                    { key: 层, style: { display: 'inline-flex', alignItems: 'center', gap: '4px', fontSize: '12.5px' } },
+                    h('input', {
+                      type: 'checkbox',
+                      checked: 层们[层],
+                      disabled: 运行中,
+                      onChange: (e) => set层们({ ...层们, [层]: e.target.checked }),
+                    }),
+                    层,
+                  ),
+                ),
+              ),
+            ),
+            h(
+              'div',
+              { className: 'sb-form-hint' },
+              要拉.length === 5
+                ? '五层全拉（一天约 250–300 MB，几分钟）'
+                : 要拉.length === 0
+                  ? '一层都没勾'
+                  : '只拉 ' + 要拉.join(' / ') + '（文件少、快）',
+            ),
+          ),
+          h(
+            'div',
+            { className: 'sb-form-foot' },
+            h(
+              'button',
+              { type: 'button', className: 'sb-btn sb-btn-primary', disabled: 忙 || 运行中 || 选中 === '', onClick: 开拉 },
+              运行中 ? '正在拉…' : 忙 ? '准备中…' : '开始取回',
+            ),
+            状态 && 状态.落点
+              ? h('span', { className: 'sb-form-hint' }, '落点：' + 状态.落点 + '\\' + (选中 || '<日期>') + '\\')
+              : null,
+          ),
+          运行中
+            ? h(
+                'div',
+                { className: 'sb-form-body' },
+                h('div', { className: 'sb-form-hint' }, '正在从网盘下载…大文件会慢一些，别关页面。'),
+                已跑 && 已跑.总
+                  ? h('div', { className: 'sb-form-hint' }, `进度 ${已跑.已做} / ${已跑.总}`)
+                  : null,
+              )
+            : null,
+
+        // 单文件取回
+        h(
+          'div',
+          { className: 'sb-form' },
+          h(
+            'div',
+            { className: 'sb-form-head' },
+            h('div', { className: 'sb-form-title' }, '只取一个文件'),
+            h(
+              'div',
+              { className: 'sb-form-sub' },
+              '只缺一个会话的话，不必把整天拖下来。路径填相对日期的那一段，比如 索引/xxxx.json 或 会话/杂/2026-11-30/session.xxx.zstd。',
+            ),
+          ),
+          h(
+            'div',
+            { className: 'sb-form-body' },
+            h(
+              'div',
+              { className: 'sb-row' },
+              h('label', { className: 'sb-row-label' }, '相对路径'),
+              h(
+                'div',
+                { className: 'sb-row-ctl' },
+                h('input', {
+                  className: 'sb-input',
+                  type: 'text',
+                  value: 单文件,
+                  placeholder: '索引/003ea319-….json',
+                  disabled: 忙,
+                  onChange: (e) => set单文件(e.target.value),
+                }),
+              ),
+            ),
+          ),
+          h(
+            'div',
+            { className: 'sb-form-foot' },
+            h(
+              'button',
+              { type: 'button', className: 'sb-btn', disabled: 忙 || 单文件.trim() === '' || 选中 === '', onClick: 拉一个 },
+              '取回这个文件',
+            ),
+            h('span', { className: 'sb-form-hint' }, '同一天里已经下过的文件会跳过，不重复搬'),
+          ),
+        ),
+
+        提示 ? h('div', { className: 'sb-notice', 'data-kind': 提示.kind, style: { whiteSpace: 'pre-wrap' } }, 提示.text) : null,
+      )
+    }
+
     // ---------------------------------------------------------------- 网盘设置
 
     // 表单的初始值：从宿主给的「脱敏视图」来。令牌/密码永远是空输入框 ——
@@ -2203,6 +2518,18 @@ window.__ModuleLoader__.load({
           },
           '数据来源',
         ),
+        h(
+          'button',
+          {
+            type: 'button',
+            role: 'tab',
+            'aria-selected': 页签 === '取回',
+            'data-on': 页签 === '取回' ? '1' : '0',
+            className: 'sb-tab',
+            onClick: () => set页签('取回'),
+          },
+          '从网盘取回',
+        ),
       )
 
       // 「离线」页签：装本地脚本，双击就能拿到完整 cookie
@@ -2211,6 +2538,9 @@ window.__ModuleLoader__.load({
 
       // 「来源」页签：人设/记忆是哪来的 + 扫描别处的数据 + 自定义备份路径
       const 来源页 = 页签 === '来源' ? h(数据来源, { 配置: data && data.配置 }) : null
+
+      // 「取回」页签：把网盘上的备份拿回本地（不覆盖现有备份）
+      const 取回页 = 页签 === '取回' ? h(取回, { 配置: data && data.配置 }) : null
 
       // 「网盘」页签的内容：表单 + 上一次推送的结果
       const 网盘页 =
@@ -2405,6 +2735,7 @@ window.__ModuleLoader__.load({
           网盘页,
           离线页,
           来源页,
+          取回页,
           记录页,
         ),
       )

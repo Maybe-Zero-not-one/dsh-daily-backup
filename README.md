@@ -17,6 +17,7 @@ dsh plugin add dsh-daily-backup
 
 | 插件 | DSH | 实测日期 |
 | --- | --- | --- |
+| 1.2.13 | 0.2.2-rc.1 | 2026-11-30（新增「从网盘取回」页签 + pull-now.mjs：把网盘上的备份拉回本地，不覆盖现有备份） |
 | 1.2.12 | 0.2.2-rc.1 | 2026-11-27（新增「数据来源」页签：人设/记忆归属说明 + 扫描散落的数据 + 自定义备份路径（含可访问/可复制/大小限制三条规则）） |
 | 1.2.11 | 0.2.2-rc.1 | 2026-11-27（修面板「推送网盘」误报 Failed to fetch：改成后台跑 + 轮询；单文件瞬时失败重试一次） |
 | 1.2.10 | 0.2.2-rc.1 | 2026-11-26（README 版本表补全 1.2.7–1.2.9；无代码改动，纯文档对齐） |
@@ -190,7 +191,7 @@ Error: desktop welcome: Web authentication failed
 
 ## 左侧栏「备份」面板（0.2.0 起）
 
-左侧栏在「插件」「自动化任务」「MCP」那一组里多一个图标，点开是主区一整页，**四个页签**（备份记录 / 网盘推送 / 离线备份 / 数据来源）：
+左侧栏在「插件」「自动化任务」「MCP」那一组里多一个图标，点开是主区一整页，**五个页签**（备份记录 / 网盘推送 / 离线备份 / 数据来源 / 从网盘取回）：
 
 **页签一 · 备份记录**（看）
 
@@ -293,7 +294,7 @@ Error: desktop welcome: Web authentication failed
 
 ## 网页接口（面板用的，也可以自己 curl）
 
-宿主半边在 `webServer` 上挂了十九个路由（拿不到 webServer 的 profile 里自动跳过，不影响定时备份）：
+宿主半边在 `webServer` 上挂了二十三个路由（拿不到 webServer 的 profile 里自动跳过，不影响定时备份）：
 
 | 方法 | 路径 | 干什么 |
 | --- | --- | --- |
@@ -306,6 +307,10 @@ Error: desktop welcome: Web authentication failed
 | POST | `/session-backup/custom-save` | 存自定义备份。**每条先体检**，不合格的当场报错且不写入 |
 | POST | `/session-backup/custom-check` | 单条体检：体 `{路径,块上限MB,最大单文件MB}` → `{可用,原因,大小,文件数,字节}` |
 | GET | `/session-backup/scan` | 扫描人设/记忆数据散在哪儿（只读）：`{发现,已在备,扫描根}` |
+| GET | `/session-backup/pull-dates` | 网盘上有哪些天（面板下拉用） |
+| POST | `/session-backup/pull` | 开始拉某一天。体 `{日期, 层们?}`；**开跑就返回**，进度靠下一个 |
+| GET | `/session-backup/pull-status` | 拉取进度：`{ok,运行中,开始于,结果,落点}`；面板每 2 秒问一次 |
+| POST | `/session-backup/pull-one` | 只拉一个文件。体 `{日期, 相对}` |
 | GET | `/session-backup/netdisk` | 网盘设置（令牌/密码只回「配没配」+ 末 6 位） |
 | POST | `/session-backup/netdisk-save` | 存网盘设置，走 `configEditor`；回 `{ok,改了:[...]}` |
 | POST | `/session-backup/netdisk-test` | 试连（只列目录，不上传）；回 `{ok,成功,话}` |
