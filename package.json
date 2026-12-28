@@ -1,6 +1,6 @@
 {
   "name": "dsh-daily-backup",
-  "version": "1.2.13",
+  "version": "1.2.14",
   "description": "每天把会话本体、索引、人设、记忆、应用状态各备份一份到工作区外，只保留最近 N 天；左侧栏「备份」能看每天备了哪些文件、管理（手动备份 / 删除某天），第二个页签可直接配网盘推送（OpenList / WebDAV）。备份文件只落在本机或你自己的网盘，不上传第三方。",
   "keywords": [
     "dsh",
@@ -17,7 +17,7 @@
   "type": "module",
   "engines": {
     "node": ">=22",
-    "dsh": ">=0.2.2-rc.1"
+    "dsh": ">=0.4.0-rc.1 <0.5.0-0"
   },
   "main": "lib/host.js",
   "exports": {
@@ -47,7 +47,9 @@
       "platform": "web",
       "immediately": true,
       "inject": [
-        "@deepseek-ai/dsh-client-runtime"
+        "@deepseek-ai/dsh-client-ui-layout",
+        "@deepseek-ai/dsh-client-ui-sidebar",
+        "@deepseek-ai/dsh-client-ui-plugin-manager"
       ]
     }
   },

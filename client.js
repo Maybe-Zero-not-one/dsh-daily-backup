@@ -14,7 +14,7 @@
  * ============================================================================
  */
 window.__ModuleLoader__.load({
-  id: 'dsh-session-backup',
+  id: '@local/dsh-session-backup',
   factory(require) {
     const React = require('react')
     const h = React.createElement
@@ -1866,8 +1866,11 @@ window.__ModuleLoader__.load({
      * 别人的页面上这一节根本不该出现。
      */
     function 详情页网盘节({ subject }) {
-      const 我的包名 = new Set(['@thegoast/dsh-session-backup', 'dsh-session-backup'])
-      const 讲我 = subject && subject.kind === 'bundle' && subject.pkg && 我的包名.has(subject.pkg.name)
+      // 包名在 0.4.0 适配时从 `dsh-session-backup` 改成了 `@local/dsh-session-backup`（profile
+      // 里所有本机 link 插件统一挂 `@local/` 前缀）。之前这里是写死的两个旧名字，
+      // 改名后详情页这一节就整个不渲染了 —— 所以改成按尾部匹配，新旧名字、发布名都认。
+      const 包名 = subject && subject.pkg && String(subject.pkg.name || '')
+      const 讲我 = subject && subject.kind === 'bundle' && /(?:^|\/)(?:@[^/]+\/)?(?:dsh-session-backup|dsh-daily-backup)$/.test(包名)
       if (!讲我) return null
       return h(
         'section',
